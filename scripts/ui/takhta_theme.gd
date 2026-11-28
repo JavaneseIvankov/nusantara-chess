@@ -17,6 +17,13 @@ const EDGE := Color("#6b5a3f")
 const GOLD_ART := preload("res://assets/ui/art/mahkota.png")
 const OBSIDIAN_ART := preload("res://assets/ui/art/candi.png")
 
+const TIME_CONTROLS := [
+	{"label": "Tanpa Waktu", "base_sec": 0, "inc_sec": 0},
+	{"label": "Blitz · 5+0", "base_sec": 300, "inc_sec": 0},
+	{"label": "Rapid · 10+0", "base_sec": 600, "inc_sec": 0},
+	{"label": "Klasik · 15+10", "base_sec": 900, "inc_sec": 10},
+]
+
 
 static func make() -> Theme:
 	var shared := Theme.new()
