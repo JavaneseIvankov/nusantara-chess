@@ -8,6 +8,7 @@ signal restart_requested
 signal forfeit_requested
 signal menu_requested
 signal retry_requested
+signal draw_accepted
 signal promotion_piece_selected(chosen_type: ChessPiece.PieceType)
 signal layout_changed(compact: bool)
 
@@ -25,11 +26,14 @@ var _replay_host: MarginContainer
 var _replay: PanelContainer
 var _details: Button
 var _auto_flip: Button
+var _draw_offer: Button
 var _forfeit: Button
 var _turn_text: Label
 var _status_art: TextureRect
 var _role: Label
 var _check: Label
+var _clock_row: HBoxContainer
+var _clock_labels: Array[Label] = []
 var _context: Label
 var _history: RichTextLabel
 var _captures: Array[HBoxContainer] = []
@@ -42,7 +46,9 @@ var _control_buttons: Array[Control] = []
 var _previous_focus: Control
 var _solo := false
 var _human_faction := 0
+var _current_turn := 0
 var _auto := true
+var _clock_enabled := false
 var _compact := false
 var _details_open := false
 var _moves := PackedStringArray()
@@ -60,19 +66,30 @@ func _ready() -> void:
 	_build_replay()
 	_build_modal()
 	resized.connect(_fit)
+	get_window().size_changed.connect(_fit)
+	_status.resized.connect(_place_replay)
+	_info.resized.connect(_place_replay)
 	_fit()
 
 
-func configure(solo: bool, human_faction: int, difficulty: int) -> void:
+func configure(solo: bool, human_faction: int, difficulty: int, time_control: int = 0) -> void:
 	_close_modal(false)
 	_solo = solo
 	_human_faction = human_faction
 	_auto = not solo
 	_auto_flip.visible = not solo
 	_auto_flip.text = "Kamera otomatis: aktif"
+	_draw_offer.visible = not solo
+	_draw_offer.disabled = false
 	_forfeit.disabled = false
 	_details_open = false
-	_context.text = "Lawan Bot · %s" % StockfishClient.PRESETS[difficulty].label if solo else "Dua Pemain Lokal"
+	var tc: Dictionary = TakhtaTheme.TIME_CONTROLS[time_control]
+	_clock_enabled = tc.base_sec > 0
+	_clock_row.visible = _clock_enabled
+	var mode_text := "Lawan Bot · %s" % StockfishClient.PRESETS[difficulty].label if solo else "Dua Pemain Lokal"
+	_context.text = "%s · %s" % [mode_text, tc.label] if _clock_enabled else mode_text
+	if _clock_enabled:
+		update_clocks(float(tc.base_sec), float(tc.base_sec), ChessPiece.Faction.GOLD)
 	_role.hide()
 	_check.hide()
 	_moves.clear()
@@ -86,6 +103,7 @@ func configure(solo: bool, human_faction: int, difficulty: int) -> void:
 
 
 func update_turn(faction: ChessPiece.Faction, thinking: bool = false) -> void:
+	_current_turn = faction
 	_status_art.texture = TakhtaTheme.faction_art(faction)
 	var name_text := TakhtaTheme.faction_name(faction)
 	_turn_text.text = "%s · Giliran" % name_text
@@ -93,6 +111,30 @@ func update_turn(faction: ChessPiece.Faction, thinking: bool = false) -> void:
 		_turn_text.text = "%s · %s" % [name_text, "Giliran Anda" if faction == _human_faction else ("Bot berpikir" if thinking else "Giliran bot")]
 	_turn_text.add_theme_color_override("font_color", TakhtaTheme.faction_color(faction))
 	_status.reset_size()
+
+
+func update_clocks(gold_sec: float, obsidian_sec: float, active_faction: int) -> void:
+	if not _clock_enabled:
+		return
+	var times := [gold_sec, obsidian_sec]
+	for f in range(2):
+		var seconds: float = maxf(0.0, times[f])
+		var text := _format_clock(seconds)
+		_clock_labels[f].text = "%s %s" % [TakhtaTheme.faction_name(f), text]
+		var color := TakhtaTheme.MUTED
+		if seconds > 0.0 and seconds < 15.0:
+			color = TakhtaTheme.ALERT
+		elif f == active_faction:
+			color = TakhtaTheme.faction_color(f)
+		_clock_labels[f].add_theme_color_override("font_color", color)
+	_status.reset_size()
+
+
+func _format_clock(seconds: float) -> String:
+	if seconds < 10.0 and seconds > 0.0:
+		return "%.1f dtk" % seconds
+	var total := ceili(seconds) if seconds > 0.0 else 0
+	return "%02d:%02d" % [total / 60, total % 60]
 
 
 func set_check_warning(in_check: bool) -> void:
@@ -163,6 +205,7 @@ func show_promotion_choices() -> void:
 
 
 func show_result(winner: int, reason: String) -> void:
+	_draw_offer.disabled = true
 	_forfeit.disabled = true
 	var title := "Laga Berakhir Seri" if winner == ChessBoard.DRAW else "%s Menang" % TakhtaTheme.faction_name(winner)
 	var art := DUEL if winner == ChessBoard.DRAW else TakhtaTheme.faction_art(winner)
@@ -188,20 +231,31 @@ func _retry() -> void:
 
 func _build_status() -> void:
 	_status = PanelContainer.new()
+	_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_status)
 	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 9)
 	_status.add_child(row)
 	_status_art = TakhtaTheme.picture(TakhtaTheme.GOLD_ART, Vector2(51, 55))
 	row.add_child(_status_art)
 	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_theme_constant_override("separation", 1)
 	row.add_child(stack)
 	_context = TakhtaTheme.label("", 17, TakhtaTheme.MUTED)
 	_turn_text = TakhtaTheme.label("", 23, TakhtaTheme.GOLD, true)
 	_check = TakhtaTheme.label("!  Raja sedang diskak", 17, TakhtaTheme.ALERT)
 	_role = TakhtaTheme.label("", 15, TakhtaTheme.MUTED)
-	for item in [_context, _turn_text, _check, _role]:
+	_clock_row = HBoxContainer.new()
+	_clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clock_row.add_theme_constant_override("separation", 12)
+	_clock_row.hide()
+	for f in range(2):
+		var clock_label := TakhtaTheme.label("", 16, TakhtaTheme.MUTED)
+		_clock_row.add_child(clock_label)
+		_clock_labels.append(clock_label)
+	for item in [_context, _turn_text, _check, _role, _clock_row]:
 		stack.add_child(item)
 
 
@@ -249,6 +303,7 @@ func _build_controls() -> void:
 		auto_flip_toggled.emit(_auto)
 	)
 	_control("Ulangi", _confirm_restart)
+	_draw_offer = _control("Tawar Seri", _confirm_draw_offer)
 	_forfeit = _control("Menyerah", _confirm_forfeit)
 	_control("Menu", _confirm_menu)
 
@@ -334,6 +389,21 @@ func _close_modal(restore_focus: bool = true) -> void:
 	_previous_focus = null
 
 
+func _confirm_draw_offer() -> void:
+	var offerer := TakhtaTheme.faction_name(_current_turn)
+	var responder := TakhtaTheme.faction_name(1 - _current_turn)
+	_open_modal("Tawaran Seri", "%s menawarkan seri. Apakah %s menerima?" % [offerer, responder])
+	_focus_modal([
+		_action("Terima Seri", _accept_draw_offer, true),
+		_action("Tolak", _close_modal),
+	])
+
+
+func _accept_draw_offer() -> void:
+	_close_modal()
+	draw_accepted.emit()
+
+
 func _confirm_forfeit() -> void:
 	_open_modal("Menyerah?", "Lawan akan memenangkan laga ini.")
 	_focus_modal([
@@ -363,7 +433,8 @@ func is_compact_layout() -> bool:
 
 
 func _fit() -> void:
-	var compact := size.x / maxf(1.0, size.y) < 1.53 or get_window().size.x < 1000
+	var window := get_window().size
+	var compact := window.x / maxf(1.0, window.y) < 1.53 or window.x < 1000
 	if _compact != compact:
 		_compact = compact
 		layout_changed.emit(compact)
@@ -375,5 +446,22 @@ func _fit() -> void:
 	_info.size.x = 234
 	_controls.position = Vector2((size.x - _controls.get_combined_minimum_size().x) * 0.5, size.y - 59)
 	_controls.size = _controls.get_combined_minimum_size()
-	_replay_host.position = Vector2(size.x - 254, 70 if compact and not _details_open else 318)
+	_place_replay()
+
+
+func _place_replay() -> void:
+	if _replay_host == null or _controls == null:
+		return
+	var replay_height := maxf(_replay.size.y, _replay.get_combined_minimum_size().y)
+	var controls_top := _controls.position.y
+	if not _info.visible:
+		_replay_host.position = Vector2(size.x - 254, 70 if _compact else 20)
+	else:
+		var info_bottom := _info.position.y + maxf(_info.size.y, _info.get_combined_minimum_size().y)
+		var right_y := maxf(318.0, info_bottom + 12.0)
+		if right_y + replay_height <= controls_top - 12.0:
+			_replay_host.position = Vector2(size.x - 254, right_y)
+		else:
+			var status_bottom := _status.position.y + maxf(_status.size.y, _status.get_combined_minimum_size().y)
+			_replay_host.position = Vector2(20, status_bottom + 12.0)
 	_replay_host.size.x = 234

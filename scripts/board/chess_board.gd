@@ -49,8 +49,10 @@ var hovered_piece: ChessPiece = null
 var valid_moves: Array[Vector2i] = []
 var board_state: Dictionary = {} # Vector2i -> ChessPiece
 
-# Status khusus En Passant & Promosi tertunda
+# Status khusus En Passant, Draw & Promosi tertunda
 var en_passant_target: Vector2i = Vector2i(-1, -1)
+var halfmove_clock: int = 0
+var position_counts: Dictionary = {}
 var pending_promotion_pawn: ChessPiece = null
 var pending_promotion_from: Vector2i = Vector2i(-1, -1)
 var pending_promotion_to: Vector2i = Vector2i(-1, -1)
@@ -63,6 +65,7 @@ func _ready() -> void:
 	_create_highlights()
 	_create_valid_moves_container()
 	_spawn_initial_pieces()
+	reset_draw_tracking()
 
 func _setup_materials() -> void:
 	light_material = ShaderMaterial.new()
@@ -427,6 +430,10 @@ func _finish_move(piece: ChessPiece, from: Vector2i, to: Vector2i, capture: bool
 	if promotion != -1:
 		suffix = PROMOTION_TYPES.find_key(promotion)
 		piece.promote_to(promotion as ChessPiece.PieceType)
+	if piece.type == ChessPiece.PieceType.PAWN or capture:
+		halfmove_clock = 0
+	else:
+		halfmove_clock += 1
 	uci_history.append(_grid_to_algebraic(from) + _grid_to_algebraic(to) + suffix)
 	move_recorded.emit(current_turn, notation)
 	_switch_turn()
@@ -496,8 +503,90 @@ func _switch_turn() -> void:
 		end_match(1 - current_turn if in_check else DRAW, "Skakmat" if in_check else "Seri · Pat")
 		return
 
+	var pos_key := _position_key()
+	position_counts[pos_key] = position_counts.get(pos_key, 0) + 1
+
+	if _has_insufficient_material():
+		check_state_changed.emit(in_check)
+		end_match(DRAW, "Seri · Materi Tidak Cukup")
+		return
+	if position_counts[pos_key] >= 3:
+		check_state_changed.emit(in_check)
+		end_match(DRAW, "Seri · Pengulangan 3 Kali")
+		return
+	if halfmove_clock >= 100:
+		check_state_changed.emit(in_check)
+		end_match(DRAW, "Seri · Aturan 50 Langkah")
+		return
+
 	check_state_changed.emit(in_check)
 	turn_ready.emit(current_turn)
+
+
+func reset_draw_tracking() -> void:
+	halfmove_clock = 0
+	position_counts.clear()
+	position_counts[_position_key()] = 1
+
+
+func _position_key() -> String:
+	var rows: PackedStringArray = []
+	for row in range(8):
+		var line := ""
+		for col in range(8):
+			var p: ChessPiece = board_state.get(Vector2i(col, row))
+			if p == null:
+				line += "."
+			else:
+				var sym := _piece_symbol(p.type)
+				if sym.is_empty():
+					sym = "P"
+				line += sym if p.faction == ChessPiece.Faction.GOLD else sym.to_lower()
+		rows.append(line)
+	var castling := ""
+	for f in [ChessPiece.Faction.GOLD, ChessPiece.Faction.OBSIDIAN]:
+		var home_row := 7 if f == ChessPiece.Faction.GOLD else 0
+		var king: ChessPiece = board_state.get(Vector2i(4, home_row))
+		if king != null and king.faction == f and king.type == ChessPiece.PieceType.KING and not king.has_moved:
+			var kr: ChessPiece = board_state.get(Vector2i(7, home_row))
+			if kr != null and kr.faction == f and kr.type == ChessPiece.PieceType.ROOK and not kr.has_moved:
+				castling += "K" if f == ChessPiece.Faction.GOLD else "k"
+			var qr: ChessPiece = board_state.get(Vector2i(0, home_row))
+			if qr != null and qr.faction == f and qr.type == ChessPiece.PieceType.ROOK and not qr.has_moved:
+				castling += "Q" if f == ChessPiece.Faction.GOLD else "q"
+	if castling.is_empty():
+		castling = "-"
+	var ep := "-"
+	if en_passant_target != Vector2i(-1, -1):
+		var pawn_row := en_passant_target.y + (1 if current_turn == ChessPiece.Faction.GOLD else -1)
+		for dx in [-1, 1]:
+			var adj := Vector2i(en_passant_target.x + dx, pawn_row)
+			var adj_piece: ChessPiece = board_state.get(adj)
+			if adj_piece != null and adj_piece.faction == current_turn and adj_piece.type == ChessPiece.PieceType.PAWN:
+				if en_passant_target in _get_legal_moves(adj_piece):
+					ep = _grid_to_algebraic(en_passant_target)
+					break
+	return "%s|%d|%s|%s" % ["/".join(rows), current_turn, castling, ep]
+
+
+func _has_insufficient_material() -> bool:
+	var knights := [0, 0]
+	var bishops := [[], []]
+	for pos in board_state:
+		var p: ChessPiece = board_state[pos]
+		match p.type:
+			ChessPiece.PieceType.PAWN, ChessPiece.PieceType.ROOK, ChessPiece.PieceType.QUEEN:
+				return false
+			ChessPiece.PieceType.KNIGHT:
+				knights[p.faction] += 1
+			ChessPiece.PieceType.BISHOP:
+				bishops[p.faction].append((pos.x + pos.y) % 2)
+	var total_minors: int = knights[0] + knights[1] + bishops[0].size() + bishops[1].size()
+	if total_minors <= 1:
+		return true
+	if knights[0] == 0 and knights[1] == 0 and bishops[0].size() == 1 and bishops[1].size() == 1:
+		return bishops[0][0] == bishops[1][0]
+	return false
 
 
 func end_match(winner: int, reason: String) -> void:

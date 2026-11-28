@@ -4,6 +4,8 @@ const GAME := preload("res://main/main.tscn")
 const BOARD := preload("res://scenes/board/chess_board.tscn")
 const G := ChessPiece.Faction.GOLD
 const O := ChessPiece.Faction.OBSIDIAN
+const KNIGHT := ChessPiece.PieceType.KNIGHT
+const BISHOP := ChessPiece.PieceType.BISHOP
 const KING := ChessPiece.PieceType.KING
 const ROOK := ChessPiece.PieceType.ROOK
 const PAWN := ChessPiece.PieceType.PAWN
@@ -13,11 +15,14 @@ var _failures := 0
 
 
 func _ready() -> void:
+	var rules_only := "--rules-only" in OS.get_cmdline_user_args()
 	Engine.time_scale = 8
 	await _check_chess_rules()
-	await _check_bot_matches()
+	await _check_draw_and_clock()
+	if not rules_only:
+		await _check_bot_matches()
 	Engine.time_scale = 1
-	await get_tree().create_timer(2.0).timeout
+	await get_tree().create_timer(0.1 if rules_only else 2.0).timeout
 	print("Smoke checks completed. Failures: ", _failures)
 	get_tree().quit(1 if _failures else 0)
 
@@ -49,6 +54,7 @@ func _position(board: ChessBoard, pieces: Array) -> void:
 	board.board_state.clear()
 	for item in pieces:
 		board._spawn_piece(item[0], item[1], board._algebraic_to_grid(item[2]))
+	board.reset_draw_tracking()
 
 
 func _check_chess_rules() -> void:
@@ -103,6 +109,78 @@ func _check_chess_rules() -> void:
 	_expect(results == [ChessBoard.DRAW] and board.is_game_over, "stalemate has no winner")
 	board.queue_free()
 	print("Rule checks finished")
+
+
+func _check_draw_and_clock() -> void:
+	# Insufficient material: K+N vs K after capture, and same-color bishops vs opposite-color bishops
+	var board := _board()
+	var results: Array[int] = []
+	board.game_over.connect(func(winner: int, _reason: String): results.append(winner))
+	_position(board, [[KING, G, "e1"], [KNIGHT, G, "d4"], [PAWN, O, "e6"], [KING, O, "e8"]])
+	await _play(board, ["d4e6"])
+	_expect(results == [ChessBoard.DRAW] and board.is_game_over, "insufficient material K+N vs K draws")
+	board.queue_free()
+
+	board = _board()
+	results.clear()
+	board.game_over.connect(func(winner: int, _reason: String): results.append(winner))
+	_position(board, [[KING, G, "e1"], [BISHOP, G, "c1"], [BISHOP, O, "c8"], [PAWN, O, "d2"], [KING, O, "e8"]])
+	await _play(board, ["c1d2"]) # d2 is dark, c8 is light -> opposite-color bishops -> NOT insufficient
+	_expect(not board.is_game_over, "opposite-color bishops do not draw as insufficient")
+	board.queue_free()
+
+	board = _board()
+	results.clear()
+	board.game_over.connect(func(winner: int, _reason: String): results.append(winner))
+	_position(board, [[KING, G, "e1"], [BISHOP, G, "c1"], [BISHOP, O, "f8"], [PAWN, O, "d2"], [KING, O, "e8"]])
+	await _play(board, ["c1d2"]) # d2 is dark, f8 is dark -> same-color bishops -> draw
+	_expect(results == [ChessBoard.DRAW] and board.is_game_over, "same-color bishops draw as insufficient")
+	board.queue_free()
+
+	# Threefold repetition
+	board = _board()
+	results.clear()
+	board.game_over.connect(func(winner: int, _reason: String): results.append(winner))
+	await _play(board, ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"])
+	_expect(results == [ChessBoard.DRAW] and board.is_game_over, "threefold repetition draws")
+	board.queue_free()
+
+	# 50-move rule + pawn reset
+	board = _board()
+	results.clear()
+	board.game_over.connect(func(winner: int, _reason: String): results.append(winner))
+	_position(board, [[KING, G, "e1"], [ROOK, G, "a1"], [PAWN, G, "a2"], [KING, O, "e8"]])
+	board.halfmove_clock = 99
+	await _play(board, ["a2a3"])
+	_expect(board.halfmove_clock == 0 and not board.is_game_over, "pawn move resets halfmove_clock")
+	board.halfmove_clock = 99
+	await _play(board, ["e8d8"])
+	_expect(board.halfmove_clock == 100 and results == [ChessBoard.DRAW] and board.is_game_over, "50-move rule draws at 100 halfmoves")
+	board.queue_free()
+
+	# Draw offer + Chess clock (increment & timeout)
+	var game := GAME.instantiate()
+	add_child(game)
+	game.main_menu.hide()
+	game._start_match(false, G, 0, 3) # Local, Klasik 15+10
+	_expect(game.game_hud._draw_offer.visible and game._clock_enabled, "local mode shows draw offer and enables Klasik clock")
+	var start_gold: float = game._clocks[G]
+	await _play(game.chess_board, ["e2e4"])
+	_expect(game._clocks[G] > start_gold, "increment adds 10s after Gold moves")
+	_expect(game._active_clock_faction == O, "clock switches to Obsidian")
+	game.game_hud._confirm_draw_offer()
+	_expect(game.game_hud._modal.visible, "draw offer opens confirmation modal")
+	game.game_hud.draw_accepted.emit()
+	_expect(game.chess_board.is_game_over and game._active_clock_faction == -1, "accepting draw ends match and stops clock")
+
+	game._replace_board()
+	game._start_match(false, G, 0, 1) # Blitz 5+0
+	game._clocks[G] = 0.01
+	_expect(await _until(func(): return game.chess_board.is_game_over, 1500), "clock timeout ends match")
+	_expect(game._active_clock_faction == -1, "clock stops on timeout")
+	game.queue_free()
+	await get_tree().process_frame
+	print("Draw and clock checks finished")
 
 
 func _until(condition: Callable, ms: int = 6500) -> bool:
