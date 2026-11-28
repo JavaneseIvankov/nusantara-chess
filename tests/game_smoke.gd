@@ -163,11 +163,18 @@ func _check_draw_and_clock() -> void:
 	add_child(game)
 	game.main_menu.hide()
 	game._start_match(false, G, 0, 3) # Local, Klasik 15+10
-	_expect(game.game_hud._draw_offer.visible and game._clock_enabled, "local mode shows draw offer and enables Klasik clock")
+	_expect(not game.game_hud._solo and game._clock_enabled, "local mode allows draw offer and enables Klasik clock")
 	var start_gold: float = game._clocks[G]
 	await _play(game.chess_board, ["e2e4"])
 	_expect(game._clocks[G] > start_gold, "increment adds 10s after Gold moves")
 	_expect(game._active_clock_faction == O, "clock switches to Obsidian")
+	game.game_hud._open_match_menu()
+	_expect(game.game_hud._modal.visible, "match menu opens in local mode")
+	var draw_btn: Button = null
+	for child in game.game_hud._modal_buttons.get_children():
+		if child is Button and child.text == "Tawar Seri":
+			draw_btn = child
+	_expect(draw_btn != null, "local match menu includes Tawar Seri")
 	game.game_hud._confirm_draw_offer()
 	_expect(game.game_hud._modal.visible, "draw offer opens confirmation modal")
 	game.game_hud.draw_accepted.emit()
