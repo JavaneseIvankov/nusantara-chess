@@ -54,8 +54,8 @@ func _fits(control: Control, label: String) -> bool:
 
 func _check_hud_layout(stage: String, required: Array = []) -> void:
 	var hud: GameHUD = _game.game_hud
-	var panels: Array = [hud._status, hud._controls]
-	for extra in [hud._info, hud._replay]:
+	var panels: Array = [hud._top_left, hud._top_right]
+	for extra in [hud._info, hud._camera_popover, hud._replay]:
 		if extra.visible:
 			panels.append(extra)
 	for panel in required:
@@ -174,9 +174,10 @@ func _choose_option(option: OptionButton, index: int, label: String) -> void:
 	_expect(option.selected == index, "dropdown selection not applied: %s (%d != %d)" % [label, option.selected, index])
 
 func _hud_button(title: String) -> Button:
-	for child in _game.game_hud._controls.get_children():
-		if child is Button and child.visible and child.text == title:
-			return child
+	for container in [_game.game_hud._top_left, _game.game_hud._top_right, _game.game_hud._camera_popover]:
+		for child in container.find_children("*", "Button", true, false):
+			if child is Button and child.is_visible_in_tree() and child.text == title:
+				return child
 	printerr("FAIL (aborting): missing HUD button ", title)
 	get_tree().quit(1)
 	return null
@@ -291,21 +292,21 @@ func _phase_bot_match(suffix: String) -> void:
 	_click_control(menu._start_button)
 	await _pause()
 	_expect(not _b().is_in_menu and hud.visible and not menu.visible, "Mulai Laga starts the bot match")
-	_expect(hud._context.text == "Lawan Bot · Pemula", "HUD context shows the bot preset without a clock: " + hud._context.text)
+	_expect(hud._context_text == "Lawan Bot · Pemula", "HUD context shows the bot preset without a clock: " + hud._context_text)
+	_expect(not hud._captures_strip.visible, "capture strip stays hidden before any captures")
 	_expect(_b().human_input_enabled and _b().current_turn == G, "Gold starts with human input enabled")
 	_check_hud_layout("bot match")
 	await _take("match-" + suffix)
 
-	if hud.is_compact_layout():
-		var notes := _hud_button("Catatan Laga")
-		_click_control(notes)
-		await get_tree().process_frame
-		_expect(hud._info.visible and notes.text == "Tutup Catatan", "Catatan Laga reveals the info panel")
-		_check_hud_layout("bot notes", [hud._info])
-		await _take("notes-" + suffix)
-		_click_control(notes)
-		await get_tree().process_frame
-		_expect(not hud._info.visible and notes.text == "Catatan Laga", "Catatan Laga hides the info panel again")
+	var notes := _hud_button("Catatan")
+	_click_control(notes)
+	await get_tree().process_frame
+	_expect(hud._info.visible, "Catatan reveals the move history drawer")
+	_check_hud_layout("bot notes", [hud._info])
+	await _take("notes-" + suffix)
+	_click_control(notes)
+	await get_tree().process_frame
+	_expect(not hud._info.visible, "Catatan hides the move history drawer again")
 
 	# hover: own piece lifts, opponent piece is rejected
 	_hover(_square_point("e2"))
@@ -359,17 +360,24 @@ func _phase_bot_match(suffix: String) -> void:
 	_wheel(focus_point, true)
 	await get_tree().process_frame
 	_expect(rig.target_zoom < zoomed_out, "wheel up zooms back in")
+	var cam_btn := _hud_button("Kamera")
+	_click_control(cam_btn)
+	await get_tree().process_frame
+	_expect(hud._camera_popover.visible, "Kamera opens the camera popover")
 	_click_control(_hud_button("Reset Kamera"))
 	await get_tree().process_frame
 	_expect(is_equal_approx(rig.target_yaw, 0.0) and is_equal_approx(rig.target_zoom, 10.15), "Reset Kamera restores the framing")
 	_click_control(_hud_button("Sudut Atas"))
 	await _pause()
 	_expect(rig.is_top_view and is_equal_approx(rig.target_pitch, deg_to_rad(-82.0)), "Sudut Atas switches to the top view")
-	_check_hud_layout("top view")
+	_check_hud_layout("top view", [hud._camera_popover])
 	await _take("top-view-" + suffix)
 	_click_control(_hud_button("Sudut Atas"))
 	await get_tree().process_frame
 	_expect(not rig.is_top_view and is_equal_approx(rig.target_pitch, deg_to_rad(-52.0)), "Sudut Atas toggles back")
+	_click_control(cam_btn)
+	await get_tree().process_frame
+	_expect(not hud._camera_popover.visible, "Kamera closes the camera popover")
 
 	# keyboard focus traversal
 	var focus_before := _preview.gui_get_focus_owner()
@@ -379,11 +387,14 @@ func _phase_bot_match(suffix: String) -> void:
 	_expect(focus_after != null and focus_after != focus_before, "Tab moves the keyboard focus")
 	_expect(focus_after != null and focus_after.focus_mode == Control.FOCUS_ALL, "Tab focus lands on an interactive control")
 
-	# confirmation modal traps and restores focus
-	var restart := _hud_button("Ulangi")
-	_click_control(restart)
+	# pause menu -> restart confirmation traps and restores focus
+	var menu_btn := _hud_button("Menu")
+	_click_control(menu_btn)
 	await get_tree().process_frame
-	_expect(hud._modal.visible and _modal_title() == "Ulangi Laga?", "Ulangi asks for confirmation")
+	_expect(hud._modal.visible and _modal_title() == "Menu Laga", "Menu opens the match menu modal")
+	_click_control(_modal_button("Ulangi Laga"))
+	await get_tree().process_frame
+	_expect(hud._modal.visible and _modal_title() == "Ulangi Laga?", "Ulangi Laga asks for confirmation")
 	_check_modal_layout("restart confirm")
 	_expect(_b().uci_history.size() == 2, "confirmation does not restart the match yet")
 	_expect(hud._control_buttons.all(func(control: Control): return control.focus_mode == Control.FOCUS_NONE), "modal removes HUD controls from the focus chain")
@@ -392,18 +403,18 @@ func _phase_bot_match(suffix: String) -> void:
 	_click_control(_modal_button("Lanjut Bermain"))
 	await get_tree().process_frame
 	_expect(not hud._modal.visible, "Lanjut Bermain closes the modal")
-	_expect(_preview.gui_get_focus_owner() == restart, "closing the modal restores the previous focus")
+	_expect(_preview.gui_get_focus_owner() == menu_btn, "closing the modal restores the previous focus")
 
 	# mid-match resize keeps the HUD and camera layout in sync
 	if hud.is_compact_layout():
 		await _resize(Vector2i(1280, 720))
-		
 		_expect(not hud.is_compact_layout() and not rig.compact_layout, "widening the window leaves the compact layout")
 		await _resize(_current_size(suffix))
-		
 		_expect(hud.is_compact_layout() and rig.compact_layout, "narrowing the window returns to the compact layout")
 
 	_click_control(_hud_button("Menu"))
+	await get_tree().process_frame
+	_click_control(_modal_button("Kembali ke Menu"))
 	await get_tree().process_frame
 	_expect(hud._modal.visible and _modal_title() == "Kembali ke Menu?", "Menu asks for confirmation")
 	_check_modal_layout("menu confirm")
@@ -424,12 +435,12 @@ func _phase_local_match(suffix: String) -> void:
 	_click_control(menu._start_button)
 	await _pause()
 	_expect(_game._clock_enabled and hud._clock_row.visible, "Blitz enables the clock row")
-	_expect(hud._clock_labels[0].text == "Emas 05:00", "clock starts at 05:00: " + hud._clock_labels[0].text)
+	_expect(hud._clock_labels[0].text == "05:00", "clock starts at 05:00: " + hud._clock_labels[0].text)
 	_expect(hud._clock_labels[0].get_theme_color("font_color") == TakhtaTheme.faction_color(G), "active clock uses the faction color")
 	_check_hud_layout("local clock")
 	await _take("local-clock-" + suffix)
 
-	# auto flip toggle belongs to bot match; local mode hides it
+	# auto flip toggle belongs to bot match; local mode shows it inside Kamera popover
 
 	await _ui_move("e2", "e4")
 	await _ui_move("d7", "d5")
@@ -443,26 +454,25 @@ func _phase_local_match(suffix: String) -> void:
 	_click(_square_point("d5"))
 	_require(await _until(func(): return _b().uci_history.size() == 3 and not _b().resolving_move, 15000), "capture move via UI did not register")
 	_expect(hud._captured[G] == [PAWN], "captured pawn is listed in the HUD")
+	_expect(hud._captures_strip.visible and hud._adv_labels[G].visible and hud._adv_labels[G].text == "+1", "capture strip reveals Emas +1 advantage")
 	_expect(hud._replay.visible, "capture replay appears after the capture")
 	_check_hud_layout("capture replay", [hud._replay])
 	await _take("capture-replay-" + suffix)
 	_expect(await _until(func(): return not hud._replay.is_processing(), 15000), "capture replay finishes the clip")
 	_expect(not hud._replay.visible, "capture replay hides itself after the clip")
 
-	# compact layout with notes and replay open at the same time
-	var notes: Button = null
-	if hud.is_compact_layout():
-		notes = _hud_button("Catatan Laga")
-		_click_control(notes)
-		await get_tree().process_frame
-		_expect(hud._info.visible, "notes open before the second capture")
+	# notes drawer and capture replay open at the same time
+	var notes := _hud_button("Catatan")
+	_click_control(notes)
+	await get_tree().process_frame
+	_expect(hud._info.visible, "notes open before the second capture")
 	await _ui_move("d8", "d5")
 	_expect(hud._replay.visible, "second capture replays while the notes are open")
+	_expect(not hud._adv_labels[G].visible and not hud._adv_labels[O].visible, "material advantage hides when captures are equal")
 	_check_hud_layout("notes plus replay", [hud._replay, hud._info])
 	await _take("notes-replay-" + suffix)
-	if notes != null:
-		_click_control(notes)
-		await get_tree().process_frame
+	_click_control(notes)
+	await get_tree().process_frame
 
 	# check state
 	await _ui_move("f1", "b5")
@@ -476,19 +486,21 @@ func _phase_local_match(suffix: String) -> void:
 	_game._clocks[O] = 8.4
 	hud.update_clocks(_game._clocks[G], _game._clocks[O], _game._active_clock_faction)
 	await get_tree().process_frame
-	_expect(hud._clock_labels[1].text == "Obsidian 8.4 dtk", "low time uses the tenths format: " + hud._clock_labels[1].text)
+	_expect(hud._clock_labels[1].text == "8.4 dtk", "low time uses the tenths format: " + hud._clock_labels[1].text)
 	_expect(hud._clock_labels[1].get_theme_color("font_color") == TakhtaTheme.ALERT, "low time clock turns alert red")
 	_game._clocks[O] = 0.0
 	hud.update_clocks(_game._clocks[G], _game._clocks[O], _game._active_clock_faction)
 	await get_tree().process_frame
-	_expect(hud._clock_labels[1].text == "Obsidian 00:00", "zero clock renders as 00:00: " + hud._clock_labels[1].text)
+	_expect(hud._clock_labels[1].text == "00:00", "zero clock renders as 00:00: " + hud._clock_labels[1].text)
 	await _take("check-low-time-" + suffix)
 	_game._clocks[O] = 300.0
 	hud.update_clocks(_game._clocks[G], _game._clocks[O], _game._active_clock_faction)
 	_game.set_process(true)
 
 	# Restart confirmation while check warning is active
-	_click_control(_hud_button("Ulangi"))
+	_click_control(_hud_button("Menu"))
+	await get_tree().process_frame
+	_click_control(_modal_button("Ulangi Laga"))
 	await get_tree().process_frame
 	_check_modal_layout("restart confirm after check")
 	_expect(_modal_title() == "Ulangi Laga?", "mid-game restart modal is visible")
@@ -518,7 +530,9 @@ func _phase_local_match(suffix: String) -> void:
 	await _take("promotion-queen-" + suffix)
 
 	# forfeit result modal
-	_click_control(_hud_button("Menyerah"))
+	_click_control(_hud_button("Menu"))
+	await get_tree().process_frame
+	_click_control(_modal_button("Menyerah"))
 	await get_tree().process_frame
 	_expect(_modal_title() == "Menyerah?", "Menyerah asks for confirmation")
 	_click_control(_modal_button("Menyerah"))
@@ -532,13 +546,17 @@ func _phase_local_match(suffix: String) -> void:
 	_expect(_b().uci_history.is_empty() and not _b().is_game_over and not hud._modal.visible, "Ulangi Laga from the result modal starts over")
 
 	# draw offer rejection then acceptance
-	_click_control(_hud_button("Tawar Seri"))
+	_click_control(_hud_button("Menu"))
+	await get_tree().process_frame
+	_click_control(_modal_button("Tawar Seri"))
 	await get_tree().process_frame
 	_expect(_modal_title() == "Tawaran Seri", "Tawar Seri opens the offer modal")
 	_click_control(_modal_button("Tolak"))
 	await get_tree().process_frame
 	_expect(not hud._modal.visible and not _b().is_game_over, "Tolak keeps the match running")
-	_click_control(_hud_button("Tawar Seri"))
+	_click_control(_hud_button("Menu"))
+	await get_tree().process_frame
+	_click_control(_modal_button("Tawar Seri"))
 	await get_tree().process_frame
 	_click_control(_modal_button("Terima Seri"))
 	await get_tree().process_frame
