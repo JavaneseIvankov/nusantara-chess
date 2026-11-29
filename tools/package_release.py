@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Build the two portable desktop packages with pinned upstream binaries."""
+"""Build the portable desktop packages with pinned upstream binaries."""
 
 import argparse
 import hashlib
+import os
+import platform
 import shutil
 import subprocess
 import tarfile
@@ -27,6 +29,31 @@ PACKAGES = {
         "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
     ),
 }
+PLATFORM_CHOICES = {"windows": "Windows", "linux": "Linux", "all": "all"}
+
+
+def export_templates_dir(version_tag):
+    """Return the platform-specific Godot export templates directory."""
+    system = platform.system()
+    if system == "Windows":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming"))
+        return base / "Godot/export_templates" / version_tag
+    if system == "Darwin":
+        return Path.home() / "Library/Application Support/Godot/export_templates" / version_tag
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    return xdg_data / "godot/export_templates" / version_tag
+
+
+def verify_export_templates(godot_version):
+    """Ensure matching Godot export templates exist before downloading or exporting."""
+    parts = godot_version.strip().split(".")
+    version_tag = ".".join(parts[:4]) if len(parts) >= 4 else "4.7.2.stable"
+    tpl_dir = export_templates_dir(version_tag)
+    if not tpl_dir.is_dir() or not any(tpl_dir.iterdir()):
+        raise SystemExit(
+            f"Godot export templates for {version_tag} not found in {tpl_dir}. "
+            f"Install the matching export templates before packaging."
+        )
 
 
 def fetch(url, path, digest=None):
@@ -73,9 +100,51 @@ def run_godot(godot, *args):
         raise SystemExit(result.returncode or 1)
 
 
-def package(system, cache, target, godot):
+def write_readme_txt(root, system, launcher):
+    linux_hint = (
+        "   Jika izin eksekusi hilang saat ekstraksi, jalankan:\n"
+        "   chmod +x NusantaraChess.x86_64 engine/stockfish\n"
+        if system == "Linux"
+        else ""
+    )
+    (root / "BACA-SAYA.txt").write_text(
+        f"NUSANTARA CHESS | TAKHTA DELAPAN PETAK\n\n"
+        f"1. Ekstrak seluruh ZIP ke satu folder.\n"
+        f"2. Jalankan {launcher}. Biarkan folder engine berada di sampingnya.\n"
+        + linux_hint
+        + "3. Pilih Lawan Bot (faksi, kekuatan lawan, dan kontrol waktu) atau Dua Pemain Lokal.\n\n"
+        "KONTROL BERMAIN:\n"
+        "- Klik kiri bidak lalu petak tujuan yang ditandai.\n"
+        "- Klik kanan dan geser untuk memutar kamera; gulir untuk zoom.\n"
+        "- Pojok kanan atas: Catatan (riwayat langkah) dan Kamera (Sudut Atas, Reset Kamera, Kamera Otomatis).\n"
+        "- Pojok kiri atas atau tombol Esc: Menu Laga (Lanjut Bermain, Tawar Seri, Ulangi Laga, Menyerah, Menu Utama).\n\n"
+        "Game berjalan offline. Ilustrasi 2D berasal dari tim Nusantara Chess.\n"
+        "Lihat folder licenses untuk lisensi Godot, Stockfish, dan kedua font.\n",
+        encoding="utf-8",
+    )
+
+
+def add_linux_desktop_files(root, launcher):
+    icon_src = PROJECT / "icon.png"
+    if icon_src.is_file():
+        shutil.copyfile(icon_src, root / "icon.png")
+    (root / "NusantaraChess.desktop").write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Nusantara Chess\n"
+        "Comment=Takhta Delapan Petak\n"
+        f"Exec=sh -c '\"$(dirname \"$1\")/{launcher}\"' _ %k\n"
+        "Icon=icon.png\n"
+        "Terminal=false\n"
+        "Categories=Game;BoardGame;\n",
+        encoding="utf-8",
+    )
+
+
+def package(system, cache, target, godot, version_label=None):
     preset, launcher, binary, upstream, cache_name, digest = PACKAGES[system]
     release = f"NusantaraChess-{system}-x64"
+    archive_name = f"{release}-{version_label}" if version_label else release
     download = cache / cache_name
     fetch(STOCKFISH_DOWNLOADS + upstream, download, digest)
     with tempfile.TemporaryDirectory(prefix="nusantara-release-", dir=cache) as temporary:
@@ -97,24 +166,13 @@ def package(system, cache, target, godot):
             f"Source tag: https://github.com/official-stockfish/Stockfish/tree/sf_19\n",
             encoding="utf-8",
         )
-        (root / "BACA-SAYA.txt").write_text(
-            f"NUSANTARA CHESS | TAKHTA DELAPAN PETAK\n\n"
-            f"1. Ekstrak seluruh ZIP ke satu folder.\n"
-            f"2. Jalankan {launcher}. Biarkan folder engine berada di sampingnya.\n"
-            + ("   Jika izin eksekusi hilang saat ekstraksi, jalankan:\n"
-               "   chmod +x NusantaraChess.x86_64 engine/stockfish\n" if system == "Linux" else "")
-            + "3. Pilih Lawan Bot, faksi, dan tingkat kesulitan. Atau pilih Dua Pemain Lokal.\n\n"
-            "Game berjalan offline. Klik bidak lalu petak tujuan. Gunakan klik kanan dan geser\n"
-            "untuk memutar kamera, atau gulir untuk mengatur jarak.\n\n"
-            "Ilustrasi 2D berasal dari tim Nusantara Chess. Lihat folder licenses untuk\n"
-            "lisensi Godot, Stockfish, dan kedua font.\n",
-            encoding="utf-8",
-        )
+        write_readme_txt(root, system, launcher)
         run_godot(godot, "--export-release", preset, str(root / launcher))
         if system == "Linux":
             (root / launcher).chmod(0o755)
-        final_zip = target / (release + ".zip")
-        partial = target / (release + ".zip.part")
+            add_linux_desktop_files(root, launcher)
+        final_zip = target / (archive_name + ".zip")
+        partial = target / (archive_name + ".zip.part")
         with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as bundle:
             for path in sorted(root.rglob("*")):
                 if path.is_file():
@@ -130,17 +188,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, required=True, help="Godot 4.7.2 standard editor binary")
     parser.add_argument("--cache", type=Path, required=True, help="Directory for upstream archives and staging")
-    parser.add_argument("--output", type=Path, required=True, help="Directory for the two finished ZIPs")
+    parser.add_argument("--output", type=Path, required=True, help="Directory for the finished release ZIP(s)")
+    parser.add_argument(
+        "--platform",
+        type=str.lower,
+        choices=list(PLATFORM_CHOICES.keys()),
+        default="all",
+        help="Target platform to package (windows, linux, or all)",
+    )
+    parser.add_argument("--version", default="", help="Optional version suffix for the output ZIP filename")
     options = parser.parse_args()
     godot, cache, target = (path.resolve() for path in (options.godot, options.cache, options.output))
     version = subprocess.check_output([str(godot), "--version"], text=True)
     if not version.startswith("4.7.2.stable."):
         raise SystemExit("Use the Godot 4.7.2 stable editor and matching export templates.")
+    verify_export_templates(version)
     cache.mkdir(parents=True, exist_ok=True)
     target.mkdir(parents=True, exist_ok=True)
     run_godot(godot, "--editor", "--import")
-    for system in PACKAGES:
-        package(system, cache, target, godot)
+    selected = list(PACKAGES.keys()) if options.platform == "all" else [PLATFORM_CHOICES[options.platform]]
+    version_label = options.version.strip() or None
+    for system in selected:
+        package(system, cache, target, godot, version_label)
 
 
 if __name__ == "__main__":

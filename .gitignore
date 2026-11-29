@@ -4,3 +4,8 @@
 /addons/godot-git-plugin
 
 /engine/
+/dist/
+/build/
+/.pi/
+__pycache__/
+*.pyc

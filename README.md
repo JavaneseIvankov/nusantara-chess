@@ -42,10 +42,10 @@ Nusantara Chess brings standard chess to a 3D temple courtyard with a carved boa
 
 | Mode | How it works |
 | --- | --- |
-| **Play vs Bot** (`Lawan Bot`) | Choose Emas or Obsidian and pick Beginner (`Pemula`), Intermediate (`Menengah`), or Advanced (`Mahir`). Stockfish runs locally. |
-| **Local Two Player** (`Dua Pemain Lokal`) | Two players take turns on the same computer. Emas moves first. |
+| **Play vs Bot** (`Lawan Bot`) | Choose Emas or Obsidian, pick Beginner (`Pemula`), Intermediate (`Menengah`), or Advanced (`Mahir`), and select a time control. Stockfish runs locally. |
+| **Local Two Player** (`Dua Pemain Lokal`) | Two players take turns on the same computer with optional time controls and draw offers. Emas moves first. |
 
-The game supports castling, en passant, pawn promotion, checkmate, and stalemate. The HUD shows whose turn it is, move history, captured pieces, and a short replay after each capture.
+The game supports castling, en passant, pawn promotion, checkmate, stalemate, threefold repetition, the fifty-move rule, and insufficient material draws. The Zen HUD keeps the board centered and places the turn/clock pill, slim capture strip, `Menu` (`Esc`), `Catatan` (move history), and `Kamera` controls in the top corners, along with a short replay after each capture.
 
 #### Built With
 
@@ -61,7 +61,7 @@ Extract the entire ZIP, then run `NusantaraChess.exe` on Windows x86-64 or `Nusa
 
 #### Run from Source
 
-1. Clone the repository and open `project.godot` in [Godot 4.7.2 Standard][godot]. The changes described here are on [`feat/takhta-senja-stockfish`][demo-branch].
+1. Clone the repository (`main` branch) and open `project.godot` in [Godot 4.7.2 Standard][godot].
 2. For bot play, download the matching [Stockfish 19 universal x86-64 build][stockfish]. Put the binary at `engine/stockfish.exe` on Windows or `engine/stockfish` on Linux. On Linux, run `chmod +x engine/stockfish`. The local two-player mode runs without Stockfish.
 3. Press **F5** in Godot to launch the game.
 
@@ -73,12 +73,13 @@ Install the matching Godot export templates, Python 3.11 or later, and `curl`. F
 python3 tools/package_release.py --godot /path/to/godot --cache /path/to/cache --output /path/to/output
 ```
 
-The script checks the Stockfish archive SHA-256 hashes and produces one ZIP for Windows and one for Linux. Each ZIP contains the game, its Stockfish binary, instructions, and license notices.
+Optional flags: `--platform windows|linux|all` and `--version <tag>` to append a version suffix to the ZIP filenames. The script verifies Godot 4.7.2 export templates, checks the Stockfish archive SHA-256 hashes, and produces portable Windows and Linux ZIPs with the game, Stockfish binary, `icon.png` + `.desktop` entry (Linux), instructions, and license notices. To embed `icon.ico` directly into the Windows `.exe`, enable `application/modify_resources=true` in `export_presets.cfg` with `rcedit` configured.
 
 ### Usage
 
 - Left-click a piece, then click a highlighted destination.
-- Right-click and drag to orbit. Scroll to zoom, or select **Top View** (`Sudut Atas`) in the HUD.
+- Right-click and drag to orbit. Scroll to zoom, or use **Kamera** (`Sudut Atas`, `Reset Kamera`, `Kamera Otomatis`) in the top-right corner.
+- Open **Catatan** in the top-right corner for move history, or press **Esc** / click **Menu** in the top-left corner to pause, offer a draw (local mode), restart, forfeit, or return to the main menu.
 - Press **Tab** to move between menu controls and **Enter** to activate a selection.
 
 ### Roadmap
@@ -122,10 +123,10 @@ Nusantara Chess membawa catur standar ke pelataran candi 3D dengan papan ukir da
 
 | Mode | Cara bermain |
 | --- | --- |
-| **Lawan Bot** | Pilih Emas atau Obsidian, lalu pilih tingkat Pemula, Menengah, atau Mahir. Stockfish berjalan secara lokal. |
-| **Dua Pemain Lokal** | Dua pemain bergantian di komputer yang sama. Emas melangkah pertama. |
+| **Lawan Bot** | Pilih Emas atau Obsidian, tingkat Pemula, Menengah, atau Mahir, serta kontrol waktu. Stockfish berjalan secara lokal. |
+| **Dua Pemain Lokal** | Dua pemain bergantian di komputer yang sama dengan opsi kontrol waktu dan tawar seri. Emas melangkah pertama. |
 
-Game mendukung rokade, en passant, promosi pion, skakmat, dan pat. HUD menampilkan giliran, riwayat langkah, bidak tawanan, dan cuplikan singkat setelah penangkapan.
+Game mendukung rokade, en passant, promosi pion, skakmat, pat, pengulangan langkah tiga kali, aturan 50 langkah, dan seri materi kurang. Antarmuka Zen HUD menjaga papan tetap terpusat dengan pill giliran & jam, strip tawanan, tombol `Menu` (`Esc`), `Catatan` (riwayat langkah), dan kontrol `Kamera` di sudut atas, serta cuplikan singkat setelah penangkapan.
 
 #### Teknologi
 
@@ -141,7 +142,7 @@ Ekstrak seluruh ZIP, lalu buka `NusantaraChess.exe` di Windows x86-64 atau jalan
 
 #### Jalankan dari Kode Sumber
 
-1. Clone repositori dan buka `project.godot` dengan [Godot 4.7.2 Standard][godot]. Perubahan yang didokumentasikan di sini ada di branch [`feat/takhta-senja-stockfish`][demo-branch].
+1. Clone repositori (branch `main`) dan buka `project.godot` dengan [Godot 4.7.2 Standard][godot].
 2. Untuk bermain melawan bot, unduh [Stockfish 19 universal x86-64][stockfish] sesuai OS. Letakkan binarinya di `engine/stockfish.exe` untuk Windows atau `engine/stockfish` untuk Linux. Di Linux, jalankan `chmod +x engine/stockfish`. Mode Dua Pemain Lokal bisa berjalan tanpa Stockfish.
 3. Tekan **F5** di Godot untuk menjalankan game.
 
@@ -153,12 +154,13 @@ Pasang template ekspor Godot dengan versi yang sesuai, Python 3.11 atau lebih ba
 python3 tools/package_release.py --godot /path/to/godot --cache /path/to/cache --output /path/to/output
 ```
 
-Skrip memeriksa SHA-256 arsip Stockfish dan menghasilkan satu ZIP Windows serta satu ZIP Linux. Setiap ZIP berisi game, binary Stockfish, petunjuk, dan dokumen lisensi.
+Opsi tambahan: `--platform windows|linux|all` dan `--version <tag>` untuk menambahkan akhiran versi pada nama file ZIP. Skrip memeriksa template ekspor Godot 4.7.2, memverifikasi SHA-256 arsip Stockfish, dan menghasilkan ZIP portabel Windows dan Linux berisi game, binary Stockfish, `icon.png` + file `.desktop` (Linux), petunjuk, dan dokumen lisensi. Untuk menanamkan `icon.ico` ke dalam file `.exe` Windows, aktifkan `application/modify_resources=true` di `export_presets.cfg` dengan `rcedit` terpasang.
 
 ### Cara Bermain
 
 - Klik kiri bidak, lalu klik petak tujuan yang ditandai.
-- Klik kanan dan geser untuk memutar kamera. Gulir untuk mengatur jarak pandang, atau pilih **Sudut Atas** di HUD.
+- Klik kanan dan geser untuk memutar kamera. Gulir untuk mengatur jarak pandang, atau buka **Kamera** (**Sudut Atas**, **Reset Kamera**, **Kamera Otomatis**) di pojok kanan atas.
+- Buka **Catatan** di pojok kanan atas untuk melihat riwayat langkah, atau tekan **Esc** / klik **Menu** di pojok kiri atas untuk jeda, tawar seri (mode lokal), ulangi laga, menyerah, atau kembali ke menu utama.
 - Gunakan **Tab** untuk berpindah antar kontrol menu dan **Enter** untuk memilih.
 
 ### Rencana Pengembangan
@@ -197,7 +199,6 @@ Gunakan [GitHub Issues][issues] untuk melaporkan masalah atau mengusulkan fitur.
 [godot]: https://godotengine.org/download/archive/4.7.2-stable/
 [stockfish]: https://github.com/official-stockfish/Stockfish/releases/tag/sf_19
 [issues]: https://github.com/JavaneseIvankov/nusantara-chess/issues
-[demo-branch]: https://github.com/JavaneseIvankov/nusantara-chess/tree/feat/takhta-senja-stockfish
 [assets]: ASSET_SPECIFICATIONS.md
 [team-art]: assets/ui/art/
 [asul-license]: assets/ui/fonts/Asul-OFL.txt
